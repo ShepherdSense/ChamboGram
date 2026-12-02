@@ -289,14 +289,25 @@ class BootstrapCase(unittest.TestCase):
 
     def test_bootstrap_never_promotes(self):
         conn = db.init_db(self.tmp.name)
-        self.assertEqual(db.get_user(conn, "sample.viewer")["role"], "viewer")
-        os.environ["UNIT_BOOTSTRAP_ADMIN"] = "sample.viewer"
+        state = None
         try:
-            app_module.AppState(self.tmp.name)
+            self.assertEqual(db.get_user(conn, "sample.viewer")["role"], "viewer")
+            os.environ["UNIT_BOOTSTRAP_ADMIN"] = "sample.viewer"
+            try:
+                state = app_module.AppState(self.tmp.name)
+            finally:
+                os.environ.pop("UNIT_BOOTSTRAP_ADMIN", None)
+            self.assertEqual(db.get_user(conn, "sample.viewer")["role"], "viewer")
         finally:
-            os.environ.pop("UNIT_BOOTSTRAP_ADMIN", None)
-        self.assertEqual(db.get_user(conn, "sample.viewer")["role"], "viewer")
-        conn.close()
+            # Close both connections before tearDown deletes the temp
+            # dir: on Windows an open sqlite handle locks unit.db and
+            # the cleanup fails — including on the assertion-failure
+            # path, so a FAIL does not turn into a masking cleanup
+            # ERROR. (AppState opens its own connection to the same
+            # unit.db.)
+            conn.close()
+            if state is not None:
+                state.conn.close()
 
     def test_bootstrap_creates_missing_admin(self):
         os.environ["UNIT_BOOTSTRAP_ADMIN"] = "brand.new"
@@ -304,10 +315,14 @@ class BootstrapCase(unittest.TestCase):
             state = app_module.AppState(self.tmp.name)
         finally:
             os.environ.pop("UNIT_BOOTSTRAP_ADMIN", None)
-        row = db.get_user(state.conn, "brand.new")
-        self.assertIsNotNone(row)
-        self.assertEqual(row["role"], "admin")
-        state.conn.close()
+        try:
+            row = db.get_user(state.conn, "brand.new")
+            self.assertIsNotNone(row)
+            self.assertEqual(row["role"], "admin")
+        finally:
+            # Close before tearDown deletes the temp dir (Windows
+            # file lock) — including on the assertion-failure path.
+            state.conn.close()
 
 
 # ---------------------------------------------------------------- S1
@@ -490,17 +505,22 @@ class ConnectorConfigErrorCase(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 state = app_module.AppState(tmp)
-                self.assertIsNone(state.sp)
-                self.assertIn("bad sharepoint json", state.sp_error)
-                self.assertIsNone(state.pbi)
-                self.assertIn("bad powerbi json", state.pbi_error)
-                ctx = handlers.Ctx(state, {
-                    "username": "jeremy.davis", "display_name": "Jeremy",
-                    "role": "admin", "source": "dev", "csrf": "x"},
-                    {}, {}, {}, {"unit_csrf": "x"}, "GET")
-                body = handlers.settings(ctx).body.decode("utf-8")
-                self.assertIn("Configuration error", body)
-                state.conn.close()
+                try:
+                    self.assertIsNone(state.sp)
+                    self.assertIn("bad sharepoint json", state.sp_error)
+                    self.assertIsNone(state.pbi)
+                    self.assertIn("bad powerbi json", state.pbi_error)
+                    ctx = handlers.Ctx(state, {
+                        "username": "jeremy.davis", "display_name": "Jeremy",
+                        "role": "admin", "source": "dev", "csrf": "x"},
+                        {}, {}, {}, {"unit_csrf": "x"}, "GET")
+                    body = handlers.settings(ctx).body.decode("utf-8")
+                    self.assertIn("Configuration error", body)
+                finally:
+                    # Close before the temp dir is deleted (Windows
+                    # file lock) — including on the assertion-failure
+                    # path.
+                    state.conn.close()
         finally:
             sharepoint.load_client = orig_sp
             powerbi.load_client = orig_pbi
@@ -517,12 +537,16 @@ class ConnectorConfigErrorCase(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             conn = db.init_db(tmp)
-            ctx = make_ctx(conn, app_extra={"pbi": FakePBI()})
-            ctx.method = "GET"
-            body = handlers.settings(ctx).body.decode("utf-8")
-            self.assertIn("Readiness", body)
-            self.assertIn("Manning", body)
-            conn.close()
+            try:
+                ctx = make_ctx(conn, app_extra={"pbi": FakePBI()})
+                ctx.method = "GET"
+                body = handlers.settings(ctx).body.decode("utf-8")
+                self.assertIn("Readiness", body)
+                self.assertIn("Manning", body)
+            finally:
+                # Close before the temp dir is deleted (Windows file
+                # lock) — including on the assertion-failure path.
+                conn.close()
 
 
 # ---------------------------------------------------------------- HTTP level

@@ -19,7 +19,20 @@ import powerbi
 import sharepoint
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# NOTE (Windows drive letter): FAKE_EXE as written below has no drive
+# letter — on Windows it is a rooted path on the *current* drive. The
+# frozen-path code resolves it with os.path.abspath(), which prepends
+# that drive (D: on the Actions runner), so the app is fed the RAW
+# drive-less path and the expectations are built from the RESOLVED
+# one. That split is the whole point of this test: if the app code
+# ever stopped resolving the drive, the Windows run would fail.
+# (Resolving the fake exe first — as an earlier version of this test
+# did — makes both sides start from the same already-absolute string,
+# so the app code's abspath step is never exercised and the test cannot
+# discriminate.) abspath() is a no-op on Linux/macOS for this path
+# (already absolute there), so the expectations are unchanged there.
 FAKE_EXE = os.path.join(os.sep, "tmp", "fakebin", "chambogram.exe")
+FAKE_EXE_DIR = os.path.dirname(os.path.abspath(FAKE_EXE))
 
 
 class FrozenPathsCase(unittest.TestCase):
@@ -57,18 +70,18 @@ class FrozenPathsCase(unittest.TestCase):
     def test_frozen_data_dir_is_next_to_exe(self):
         self._freeze()
         self.assertEqual(app_module.DEFAULT_DATA_DIR,
-                         os.path.join(os.sep, "tmp", "fakebin", "data"))
+                         os.path.join(FAKE_EXE_DIR, "data"))
 
     def test_frozen_config_paths_are_next_to_exe(self):
         self._freeze()
         self.assertEqual(sharepoint.CONFIG_PATH,
-                         os.path.join(os.sep, "tmp", "fakebin",
+                         os.path.join(FAKE_EXE_DIR,
                                       "config", "sharepoint.json"))
         self.assertEqual(sharepoint.EXAMPLE_CONFIG_PATH,
-                         os.path.join(os.sep, "tmp", "fakebin",
+                         os.path.join(FAKE_EXE_DIR,
                                       "config", "sharepoint.example.json"))
         self.assertEqual(powerbi.CONFIG_PATH,
-                         os.path.join(os.sep, "tmp", "fakebin",
+                         os.path.join(FAKE_EXE_DIR,
                                       "config", "powerbi.json"))
 
     def test_frozen_static_and_templates_stay_in_bundle(self):

@@ -315,24 +315,28 @@ class MigrationCase(unittest.TestCase):
             conn.close()
             # Opening it with the current code migrates it in place.
             conn = db.init_db(tmp)
-            cols = {r[1] for r in
-                    conn.execute("PRAGMA table_info(users)")}
-            for col in ("password_hash", "disabled", "failed_attempts",
-                        "locked_until"):
-                self.assertIn(col, cols)
-            row = db.get_user(conn, "old.user")
-            self.assertIsNotNone(row)
-            self.assertEqual(row["role"], "editor")
-            self.assertEqual(row["password_hash"], "")
-            self.assertFalse(db.is_disabled(row))
-            # The old user can now have a password set and use it.
-            ok, _ = db.set_password(conn, "admin", "old.user",
-                                    "old-user-pass-1")
-            self.assertTrue(ok)
-            self.assertTrue(db.verify_password(
-                "old-user-pass-1",
-                db.get_user(conn, "old.user")["password_hash"]))
-            conn.close()
+            try:
+                cols = {r[1] for r in
+                        conn.execute("PRAGMA table_info(users)")}
+                for col in ("password_hash", "disabled", "failed_attempts",
+                            "locked_until"):
+                    self.assertIn(col, cols)
+                row = db.get_user(conn, "old.user")
+                self.assertIsNotNone(row)
+                self.assertEqual(row["role"], "editor")
+                self.assertEqual(row["password_hash"], "")
+                self.assertFalse(db.is_disabled(row))
+                # The old user can now have a password set and use it.
+                ok, _ = db.set_password(conn, "admin", "old.user",
+                                        "old-user-pass-1")
+                self.assertTrue(ok)
+                self.assertTrue(db.verify_password(
+                    "old-user-pass-1",
+                    db.get_user(conn, "old.user")["password_hash"]))
+            finally:
+                # Close before the temp dir is deleted (Windows file
+                # lock) — including on the assertion-failure path.
+                conn.close()
 
 
 # ---------------------------------------------------------------- mode precedence
@@ -494,26 +498,30 @@ class LoginHandlerCase(PasswordCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "unit.db")
             raw = sqlite3.connect(path)
-            raw.execute(
-                "CREATE TABLE users (id INTEGER PRIMARY KEY"
-                " AUTOINCREMENT, username TEXT UNIQUE NOT NULL,"
-                " display_name TEXT NOT NULL, role TEXT NOT NULL,"
-                " created_at TEXT NOT NULL)")
-            raw.execute(
-                "INSERT INTO users (username, display_name, role,"
-                " created_at) VALUES ('old.user', 'Old User', 'viewer',"
-                " '2026-01-01T00:00:00+00:00')")
-            raw.commit()
-            raw.row_factory = sqlite3.Row
-            self.set_password_mode()
-            ctx = make_ctx(raw, fields={
-                "csrf": "x", "username": "old.user",
-                "password": "whatever-password"})
-            resp = handlers.local_login_post(ctx)
-            self.assertEqual(resp.status, 302)
-            self.assertIn("Wrong%20username%20or%20password",
-                          resp.headers.get("Location", ""))
-            raw.close()
+            try:
+                raw.execute(
+                    "CREATE TABLE users (id INTEGER PRIMARY KEY"
+                    " AUTOINCREMENT, username TEXT UNIQUE NOT NULL,"
+                    " display_name TEXT NOT NULL, role TEXT NOT NULL,"
+                    " created_at TEXT NOT NULL)")
+                raw.execute(
+                    "INSERT INTO users (username, display_name, role,"
+                    " created_at) VALUES ('old.user', 'Old User', 'viewer',"
+                    " '2026-01-01T00:00:00+00:00')")
+                raw.commit()
+                raw.row_factory = sqlite3.Row
+                self.set_password_mode()
+                ctx = make_ctx(raw, fields={
+                    "csrf": "x", "username": "old.user",
+                    "password": "whatever-password"})
+                resp = handlers.local_login_post(ctx)
+                self.assertEqual(resp.status, 302)
+                self.assertIn("Wrong%20username%20or%20password",
+                              resp.headers.get("Location", ""))
+            finally:
+                # Close before the temp dir is deleted (Windows file
+                # lock) — including on the assertion-failure path.
+                raw.close()
 
     def test_disabled_account_cannot_log_in(self):
         self.set_password_mode()

@@ -128,3 +128,85 @@ A self-contained web app a unit IT shop hosts on NIPR; any government machine wi
   §4 now also names `start-chambogram.bat` (fixed in the commit
   after the re-review); the frozen `--add-admin` hint string is
   code-verified only until Jeremy's Windows download-and-test.
+
+## Windows build fix (Dec 2, evening) — run #7 failed, fixed here
+
+**What happened:** the first Actions run after the repo went up
+(run #7, commit `cc62d79`) failed the `build-exe` job on Windows:
+199 tests, 2 failures + 4 errors, all Windows-only. The `test` job
+(Ubuntu) was green and the zip artifact built fine. PyInstaller never
+ran — the exe was not built. The local repo had drifted from GitHub
+(the distribution prep was added directly on GitHub), so the fix
+started by syncing the local tree to byte-identical with GitHub
+@`cc62d79` (commit `7f671fa`, local branch renamed `master` → `main`),
+then fixing, in this order:
+
+**Failure 1 — frozen-path tests (2 failures, test-only, no app bug).**
+The first reading ("the frozen code drops the drive letter") was
+backwards, and the log proves it: the assertion showed the app code
+producing `D:\tmp\fakebin\config\sharepoint.json` while the test
+expected `\tmp\fakebin\config\sharepoint.json`. The frozen code
+resolves the exe path with `os.path.abspath(sys.executable)`, which
+on the runner's Windows Python resolves the drive-less fake path
+against the current drive (D:); the test built its expected paths
+from the raw drive-less path. On Linux/macOS there are no drive
+letters, so the suite was green here and the mismatch only showed on
+Windows. Fix (commit `5373bf9`, tests only, then corrected by the review
+round below): the test feeds the app the RAW drive-less fake exe
+path and builds every expected path from `os.path.dirname(
+os.path.abspath(FAKE_EXE))` — the app side resolves the drive via
+`abspath`, the expectation side is the resolved path, so the two
+agree on every platform, and on Windows the test now genuinely pins
+the requirement (if the app code ever stopped resolving the drive,
+the Windows run would fail). The first version of this fix instead
+resolved `FAKE_EXE` itself before feeding it to the app; the
+independent reviewer caught that both sides then started from the
+same already-absolute string, so the app code's `abspath` step was
+never exercised and the test could not discriminate — the fix was
+restructured to the feed-raw / expect-resolved form and the claim
+corrected in the test comment, this note, and the fix commit. The
+frozen handling in `app.py` / `sharepoint.py` / `powerbi.py` was
+already correct and is unchanged.
+
+**Failure 2 — sqlite file locks (4 errors, tests only).** Each failing
+test opened a sqlite connection to a temp `unit.db` and never closed
+it before the `TemporaryDirectory` was deleted; Windows refuses to
+unlink an open file (`PermissionError: [WinError 32]`), while POSIX
+allows it — which is why the suite was green on Linux. These four
+were the only tests violating the repo's own pattern (every other
+test closes its connection before cleanup). Fix (commit `a49dfb1`):
+close the connection before the temp dir exits — in the three
+SharePoint discovery tests (with `try/finally` on the error path)
+and, in `test_bootstrap_never_promotes`, keep the `AppState` the test
+created and close its connection too (the test closed its own `conn`
+but discarded the `AppState`, whose connection to the same `unit.db`
+stayed open into `tearDown`). No retries, no `ignore_errors`: the
+handles are closed. The review round then found the closes were
+still unguarded on the assertion-failure path (a FAIL would turn
+into a masking cleanup ERROR on Windows), so every test that closes
+after asserts now closes inside `try/finally`: the three SharePoint
+discovery tests, `test_bootstrap_never_promotes`,
+`test_bootstrap_creates_missing_admin`,
+`test_appstate_records_connector_error`,
+`test_settings_lists_live_powerbi_reports`, plus the two
+`sqlite3.connect` sites in `tests/test_password_auth.py`
+(`test_old_database_gains_columns_and_keeps_working`,
+`test_login_tolerates_pre_migration_row`) that the re-review found
+in a full audit of every close in the suite.
+
+**Verification:** full suite **199/199 green** on Linux after the
+fixes, and again after the review round. Windows cannot run in this
+sandbox, so the Windows proof is the next Actions run on the push of
+these commits — the run must go green for both jobs before the exe is
+treated as built. The frozen-path fix is verified by reasoning plus
+the adjusted tests (the app is fed the raw drive-less exe and the
+expectations are built from the resolved path, so the drive
+resolution is genuinely exercised); the reviewer reproduced the run
+#7 failure verbatim with the pre-fix test under a Windows path
+simulation and confirmed the fixed test passes there and fails when
+the app code's `abspath` step is dropped. The file-lock fix follows
+the pattern every other passing test already uses, and the four
+tests were the complete set of success-path leaks; the re-review's
+full audit of every close in the suite found two more
+assertion-path-only instances in `tests/test_password_auth.py`, also
+fixed in `try/finally`.

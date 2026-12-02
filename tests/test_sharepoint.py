@@ -224,34 +224,52 @@ class SharePointCase(unittest.TestCase):
     def test_apply_discovery_persists_mappings(self):
         with tempfile.TemporaryDirectory() as tmp:
             conn = db.init_db(tmp)
-            client = make_client()
-            discovered, new_count = sharepoint.apply_discovery(
-                conn, "admin", client)
-            self.assertEqual(len(discovered), 3)
-            self.assertEqual(new_count, 3)
-            mappings = {m["library_id"]: m for m in db.list_sp_mappings(conn)}
-            self.assertEqual(mappings["drive-tasks"]["domain"], "taskers")
-            self.assertEqual(mappings["drive-docs"]["domain"], "documents")
-            # Unknown library is stored unmapped, listed for review.
-            self.assertEqual(mappings["drive-misc"]["domain"], "")
+            try:
+                client = make_client()
+                discovered, new_count = sharepoint.apply_discovery(
+                    conn, "admin", client)
+                self.assertEqual(len(discovered), 3)
+                self.assertEqual(new_count, 3)
+                mappings = {m["library_id"]: m for m in db.list_sp_mappings(conn)}
+                self.assertEqual(mappings["drive-tasks"]["domain"], "taskers")
+                self.assertEqual(mappings["drive-docs"]["domain"], "documents")
+                # Unknown library is stored unmapped, listed for review.
+                self.assertEqual(mappings["drive-misc"]["domain"], "")
+            finally:
+                # Close before the temp dir is deleted: on Windows an
+                # open sqlite handle locks unit.db and
+                # TemporaryDirectory cleanup fails with a permission
+                # error — including on the assertion-failure path, so
+                # a FAIL does not turn into a masking cleanup ERROR.
+                conn.close()
 
     def test_apply_discovery_never_overwrites_admin_correction(self):
         with tempfile.TemporaryDirectory() as tmp:
             conn = db.init_db(tmp)
-            db.upsert_sp_mapping(conn, "admin", "drive-tasks", "Taskers",
-                                 "equipment")
-            client = make_client()
-            sharepoint.apply_discovery(conn, "admin", client)
-            mappings = {m["library_id"]: m for m in db.list_sp_mappings(conn)}
-            self.assertEqual(mappings["drive-tasks"]["domain"], "equipment")
+            try:
+                db.upsert_sp_mapping(conn, "admin", "drive-tasks", "Taskers",
+                                     "equipment")
+                client = make_client()
+                sharepoint.apply_discovery(conn, "admin", client)
+                mappings = {m["library_id"]: m for m in db.list_sp_mappings(conn)}
+                self.assertEqual(mappings["drive-tasks"]["domain"], "equipment")
+            finally:
+                # Close before the temp dir is deleted (Windows file
+                # lock) — including on the assertion-failure path.
+                conn.close()
 
     def test_discovery_error_propagates(self):
         with tempfile.TemporaryDirectory() as tmp:
             conn = db.init_db(tmp)
-            client = make_client(
-                FakeTransport(fail_with=sharepoint.SharePointError("boom")))
-            with self.assertRaises(sharepoint.SharePointError):
-                sharepoint.apply_discovery(conn, "admin", client)
+            try:
+                client = make_client(
+                    FakeTransport(fail_with=sharepoint.SharePointError("boom")))
+                with self.assertRaises(sharepoint.SharePointError):
+                    sharepoint.apply_discovery(conn, "admin", client)
+            finally:
+                # Close even on the error path, or the temp-dir
+                # cleanup fails on Windows (open sqlite handle).
+                conn.close()
 
 
 if __name__ == "__main__":
