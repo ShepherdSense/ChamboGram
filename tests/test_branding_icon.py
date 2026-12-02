@@ -161,7 +161,9 @@ class IconHttpCase(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b"ChamboGram", body)
         self.assertIn(b"chambogram-icon.png", body)
-        self.assertIn(b"18 ASOG Unit Hub", body)  # subtitle only
+        self.assertIn(b'<span class="brand-chambo">Chambo</span>', body)
+        self.assertIn(b'<span class="brand-gram">Gram</span>', body)
+        self.assertNotIn(b"18 ASOG Unit Hub", body)  # subtitle removed
         self.assertIn(b"<title>Sign in \xe2\x80\x94 ChamboGram</title>", body)
         self.assertNotIn(b"Sign in to Unit Hub", body)
         self.assertNotIn(b"UnitHub/1.0", body)

@@ -50,7 +50,8 @@ header {
 .brand { font-weight: 700; font-size: 18px; letter-spacing: 0.5px; }
 .brand-icon { height: 28px; width: 28px; border-radius: 7px;
   vertical-align: -7px; margin-right: 2px; }
-.brand span { color: var(--amber); font-weight: 600; }
+.brand-chambo { color: #fff; }
+.brand-gram { color: var(--amber); }
 
 nav { display: flex; flex-wrap: wrap; gap: 4px; }
 nav a {
