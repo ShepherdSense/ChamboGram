@@ -1,0 +1,98 @@
+# ChamboGram — build, test, and release.
+#
+# On every push to main: run the full test suite and build the two
+# downloadable artifacts (the all-in-one zip and the Windows exe).
+# On a version tag (v*): publish both as assets on a GitHub Release.
+# Nothing here deploys or hosts the app — GitHub is the build +
+# download channel; the app itself runs on the unit's NIPR host.
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+jobs:
+  test:
+    name: Test + build zip
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run test suite
+        run: python -m unittest discover -s tests
+      - name: Build release zip
+        run: python tools/make_release_zip.py chambogram.zip
+      - name: Upload zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chambogram-zip
+          path: chambogram.zip
+          retention-days: 90
+
+  build-exe:
+    name: Build Windows exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run test suite (Windows)
+        run: python -m unittest discover -s tests
+      - name: Install PyInstaller + Pillow
+        # Pinned to the versions smoke-tested locally (Dec 2).
+        run: pip install pyinstaller==6.22.3 pillow==13.0.0
+      - name: Convert icon to .ico
+        run: >
+          python -c "from PIL import Image;
+          im = Image.open('chambogram-icon.png');
+          im.save('chambogram.ico',
+          sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])"
+      - name: Build onefile exe
+        # --add-data bundles the static files and templates the app
+        # serves; the database/config live next to the exe (see the
+        # frozen-path fix in app.py, sharepoint.py, powerbi.py).
+        # Console mode on purpose: the window shows the address and
+        # the log, and stays open while the app runs.
+        run: >
+          pyinstaller --onefile --name chambogram --noconfirm --clean
+          --add-data "static;static" --add-data "templates;templates"
+          --icon chambogram.ico app.py
+      - name: Upload exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chambogram-exe
+          path: dist/chambogram.exe
+          retention-days: 90
+
+  release:
+    name: Publish release (tags only)
+    needs: [test, build-exe]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: chambogram-zip
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: chambogram-exe
+          path: release-assets
+      # The release zip is the one download that just works: the
+      # all-in-one zip plus the Windows exe inside it, so extracting
+      # it and double-clicking start-chambogram.bat runs the app.
+      - name: Add exe into the release zip
+        run: python tools/combine_release_zip.py release-assets/chambogram.zip release-assets/chambogram.exe release-assets/chambogram.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-assets/chambogram.zip
+            release-assets/chambogram.exe
+          generate_release_notes: true
