@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} — ChamboGram</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" type="image/png" href="/static/chambogram-icon.png">
+<link rel="apple-touch-icon" href="/static/chambogram-icon.png">
+</head>
+<body>
+<header>
+  <div class="brand"><img class="brand-icon" src="/static/chambogram-icon.png" alt="ChamboGram icon"> ChamboGram <span>18 ASOG Unit Hub</span></div>
+  <nav>{{nav}}</nav>
+  <div class="who">{{who}}</div>
+</header>
+<main>
+{{msg}}
+{{body}}
+</main>
+<footer>
+  <p>Unit-internal only. Data stays on this host. No external services are
+  contacted by the built-in features. CAC login via reverse proxy is the
+  production auth path; it is documented, not verified, in this build.</p>
+</footer>
+</body>
+</html>
